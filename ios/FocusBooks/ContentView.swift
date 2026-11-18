@@ -130,6 +130,7 @@ struct FocusBooksWebView: UIViewRepresentable {
             forMainFrameOnly: false
         )
         config.userContentController.addUserScript(script)
+        config.userContentController.add(context.coordinator, name: "fbTTS")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
@@ -139,8 +140,6 @@ struct FocusBooksWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
 
-        NotificationCenter.default.removeObserver(webView, name: UIApplication.didEnterBackgroundNotification, object: nil)
-        NotificationCenter.default.removeObserver(webView, name: UIApplication.willResignActiveNotification, object: nil)
 
         context.coordinator.webView = webView
         context.coordinator.registerLifecycleObservers()
@@ -160,20 +159,110 @@ struct FocusBooksWebView: UIViewRepresentable {
     private func configureAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .allowAirPlay, .allowBluetooth, .allowBluetoothA2DP])
+            try session.setCategory(.playback, mode: .default, options: [])
             try session.setActive(true)
         } catch {
             print("AVAudioSession error: \(error)")
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, AVSpeechSynthesizerDelegate {
         weak var webView: WKWebView?
         private var bgTask: UIBackgroundTaskIdentifier = .invalid
         private var keepAlivePlayer: AVAudioPlayer?
 
+        // Native TTS
+        private let synth = AVSpeechSynthesizer()
+        private var utteranceIDs: [ObjectIdentifier: Int] = [:]
+        private var lastStartedID: Int?
+        private var lastCharIndex = 0
+        private var lastFinishedID: Int?
+        private var queueDone = false
+        private var lastQueuedID: Int?
+
+        override init() {
+            super.init()
+            synth.delegate = self
+        }
+
+        func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "fbTTS", let body = message.body as? [String: Any],
+                  let cmd = body["cmd"] as? String else { return }
+            switch cmd {
+            case "stop":
+                stopSpeech()
+            case "speak":
+                stopSpeech()
+                reactivateSession()
+                let voiceID = body["voice"] as? String ?? ""
+                let webRate = (body["rate"] as? Double) ?? 1.0
+                let rate = Float(min(1.0, max(0.1, 0.5 + (webRate - 1.0) * 0.25)))
+                let voice = (voiceID.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: voiceID))
+                    ?? AVSpeechSynthesisVoice(language: "en-US")
+                for item in (body["items"] as? [[String: Any]]) ?? [] {
+                    guard let id = (item["id"] as? NSNumber)?.intValue, let text = item["text"] as? String else { continue }
+                    let u = AVSpeechUtterance(string: text)
+                    u.rate = rate
+                    u.voice = voice
+                    utteranceIDs[ObjectIdentifier(u)] = id
+                    lastQueuedID = id
+                    synth.speak(u)
+                }
+            default: break
+            }
+        }
+
+        private func stopSpeech() {
+            utteranceIDs.removeAll()
+            lastStartedID = nil
+            lastCharIndex = 0
+            lastFinishedID = nil
+            queueDone = false
+            lastQueuedID = nil
+            if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
+        }
+
+        private func js(_ code: String) {
+            DispatchQueue.main.async { [weak self] in
+                guard UIApplication.shared.applicationState == .active else { return }
+                self?.webView?.evaluateJavaScript("window.__fbTTS && window.__fbTTS.\(code)")
+            }
+        }
+
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart u: AVSpeechUtterance) {
+            guard let id = utteranceIDs[ObjectIdentifier(u)] else { return }
+            lastStartedID = id; lastCharIndex = 0
+            js("s(\(id))")
+        }
+
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange, utterance u: AVSpeechUtterance) {
+            guard let id = utteranceIDs[ObjectIdentifier(u)] else { return }
+            lastStartedID = id; lastCharIndex = range.location
+            js("b(\(id),\(range.location))")
+        }
+
+        func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
+            guard let id = utteranceIDs.removeValue(forKey: ObjectIdentifier(u)) else { return }
+            lastFinishedID = id
+            if id == lastQueuedID { queueDone = true }
+            js("e(\(id))")
+        }
+
         func registerLifecycleObservers() {
             setupSilentKeepAliveAudio()
+
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleInterruption(_:)),
+                name: AVAudioSession.interruptionNotification,
+                object: nil
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleMediaServicesReset),
+                name: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil
+            )
 
             NotificationCenter.default.addObserver(
                 self,
@@ -228,26 +317,47 @@ struct FocusBooksWebView: UIViewRepresentable {
             }
         }
 
+        private func reactivateSession() {
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } catch {
+                print("AVAudioSession reactivate error: \(error)")
+            }
+        }
+
+        @objc private func handleInterruption(_ note: Notification) {
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .ended {
+                reactivateSession()
+                keepAlivePlayer?.play()
+            }
+        }
+
+        @objc private func handleMediaServicesReset() {
+            reactivateSession()
+            setupSilentKeepAliveAudio()
+            keepAlivePlayer?.play()
+        }
+
         @objc private func handleWillResignActive() {
-            guard let webView = webView else { return }
-            NotificationCenter.default.removeObserver(webView, name: UIApplication.didEnterBackgroundNotification, object: nil)
-            NotificationCenter.default.removeObserver(webView, name: UIApplication.willResignActiveNotification, object: nil)
+            webView?.evaluateJavaScript("window.__fbBg = true")
             try? AVAudioSession.sharedInstance().setActive(true)
             keepAlivePlayer?.play()
         }
 
         @objc private func handleDidEnterBackground() {
-            guard let webView = webView else { return }
-            NotificationCenter.default.removeObserver(webView, name: UIApplication.didEnterBackgroundNotification, object: nil)
-            NotificationCenter.default.removeObserver(webView, name: UIApplication.willResignActiveNotification, object: nil)
 
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .allowAirPlay, .allowBluetooth, .allowBluetoothA2DP])
+                try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
             } catch {}
 
             keepAlivePlayer?.play()
+            webView?.evaluateJavaScript("window.__fbBg = true")
 
             if bgTask == .invalid {
                 bgTask = UIApplication.shared.beginBackgroundTask(withName: "FocusBooksAudioKeepAlive") { [weak self] in
@@ -266,6 +376,15 @@ struct FocusBooksWebView: UIViewRepresentable {
             }
             UIApplication.shared.isIdleTimerDisabled = true
             try? AVAudioSession.sharedInstance().setActive(true)
+            webView?.evaluateJavaScript("window.__fbBg = false; window.__fbResumeYT && window.__fbResumeYT()")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self = self else { return }
+                if self.queueDone, let id = self.lastQueuedID {
+                    self.webView?.evaluateJavaScript("window.__fbTTS && window.__fbTTS.r(\(id),0,true)")
+                } else if let id = self.lastStartedID {
+                    self.webView?.evaluateJavaScript("window.__fbTTS && window.__fbTTS.r(\(id),\(self.lastCharIndex),false)")
+                }
+            }
         }
     }
 }

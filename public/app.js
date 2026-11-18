@@ -733,7 +733,7 @@
               return;
             }
             // If phone just went to Lock Screen, do not kill playback state
-            if (document.hidden || document.visibilityState === 'hidden') {
+            if (window.__fbBg || document.hidden || document.visibilityState === 'hidden') {
               try {
                 state.ytPlayer.playVideo();
               } catch (_) {}
@@ -1387,6 +1387,7 @@
       window.speechSynthesis.cancel();
     }
     state.currentUtterance = null;
+    nativeTTSStop();
 
     if (state.htmlAudio) {
       state.htmlAudio.pause();
@@ -1594,6 +1595,22 @@
     state.rafId = requestAnimationFrame(nativeAudioRaf);
   }
 
+  // Called by the native iOS shell when the app returns to the foreground
+  window.__fbResumeYT = function () {
+    window.__fbBg = !!document.hidden && !!window.__fbBg;
+    try {
+      if (state.isPlaying && state.audioEngine === 'youtube' && !state.usingNativeChapterAudio
+          && state.ytPlayer && state.ytPlayerReady && state.ytPlayer.getPlayerState() !== 1) {
+        state.ytPlayer.playVideo();
+      }
+    } catch (_) {}
+  };
+
+  // PWA / plain browser: resume the iframe as soon as the page becomes visible again
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && window.__fbResumeYT) window.__fbResumeYT();
+  });
+
   function runYouTubeSyncLoop() {
     if (state.rafId) {
       cancelAnimationFrame(state.rafId);
@@ -1668,7 +1685,118 @@
   /**
    * Option B: Native Browser Web Speech API (`SpeechSynthesisUtterance` + `onboundary` + 60Hz `requestAnimationFrame`)
    */
+  /**
+   * Native iOS TTS (AVSpeechSynthesizer via WKScriptMessageHandler `fbTTS`).
+   * Queues many sentences natively so speech keeps going while the web view is suspended in background.
+   */
+  const NATIVE_TTS = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fbTTS);
+  let nativeGen = 0;
+
+  function nativeTTSStop() {
+    if (!NATIVE_TTS) return;
+    nativeGen++;
+    state.nativeTTS = null;
+    try { window.webkit.messageHandlers.fbTTS.postMessage({ cmd: 'stop' }); } catch (_) {}
+  }
+
+  function speakNativeFromToken(startTokenIndex) {
+    const pc = state.parsedChapter;
+    const gen = ++nativeGen;
+    const firstSentIdx = pc.tokens[startTokenIndex].sentenceIndex;
+    const items = [];
+    const map = new Map();
+    const MAX_QUEUE = 300;
+    for (let si = firstSentIdx; si < pc.sentences.length && items.length < MAX_QUEUE; si++) {
+      const sentence = pc.sentences[si];
+      const from = si === firstSentIdx ? startTokenIndex : -1;
+      const idxs = sentence.tokenIndices.filter((i) => i >= from);
+      if (!idxs.length) continue;
+      const offs = [];
+      const words = [];
+      let pos = 0;
+      for (const t of idxs) {
+        const raw = pc.tokens[t].raw;
+        offs.push({ tokenIdx: t, charStart: pos, charEnd: pos + raw.length });
+        words.push(raw);
+        pos += raw.length + 1;
+      }
+      const id = gen * 1000000 + items.length;
+      items.push({ id, text: words.join(' ') });
+      map.set(id, { sentence, idxs, offs, isLast: false });
+    }
+    if (!items.length) {
+      speakAndSyncFromToken(pc.tokens.length);
+      return;
+    }
+    map.get(items[items.length - 1].id).isLast = true;
+    state.nativeTTS = { gen, map, curId: null, lastBoundaryPerf: performance.now() };
+
+    window.webkit.messageHandlers.fbTTS.postMessage({
+      cmd: 'speak',
+      voice: state.selectedVoiceURI || '',
+      rate: Math.max(0.5, Math.min(2.5, state.speed)),
+      items
+    });
+
+    function frame(now) {
+      const n = state.nativeTTS;
+      if (!state.isPlaying || !n || n.gen !== gen) return;
+      const tok = pc.tokens[state.activeTokenIndex];
+      if (tok) {
+        const dur = tok.durationMs / state.speed;
+        updateSubWordProgressBars(Math.min(1, (now - n.lastBoundaryPerf) / Math.max(80, dur)));
+      }
+      state.rafId = requestAnimationFrame(frame);
+    }
+    state.rafId = requestAnimationFrame(frame);
+  }
+
+  window.__fbTTS = {
+    s(id) {
+      const n = state.nativeTTS;
+      if (!state.isPlaying || !n || !n.map.has(id)) return;
+      n.curId = id;
+      n.lastBoundaryPerf = performance.now();
+      setActiveToken(n.map.get(id).idxs[0], { scrollIntoView: state.autoScroll });
+    },
+    b(id, charIndex) {
+      const n = state.nativeTTS;
+      if (!state.isPlaying || !n || !n.map.has(id)) return;
+      if (n.curId !== id) this.s(id);
+      const cur = n.map.get(id);
+      let matched = cur.offs[0].tokenIdx;
+      for (let i = 0; i < cur.offs.length; i++) {
+        const e = cur.offs[i];
+        if (charIndex >= e.charStart && charIndex <= e.charEnd + 1) { matched = e.tokenIdx; break; }
+        if (e.charStart > charIndex) { matched = i > 0 ? cur.offs[i - 1].tokenIdx : e.tokenIdx; break; }
+      }
+      n.lastBoundaryPerf = performance.now();
+      setActiveToken(matched, { scrollIntoView: state.autoScroll });
+    },
+    e(id) {
+      const n = state.nativeTTS;
+      if (!state.isPlaying || !n || !n.map.has(id)) return;
+      const cur = n.map.get(id);
+      if (cur.isLast) {
+        if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
+        speakAndSyncFromToken(cur.sentence.lastTokenIndex + 1);
+      }
+    },
+    // Resync after returning from background: latest utterance id, char index, whether queue finished
+    r(id, charIndex, done) {
+      const n = state.nativeTTS;
+      if (!n || !n.map.has(id)) return;
+      this.s(id);
+      if (charIndex > 0) this.b(id, charIndex);
+      if (done) this.e(id);
+    }
+  };
+
   function speakSentenceWebSpeech(sentence, startTokenIndex) {
+    if (NATIVE_TTS) {
+      speakNativeFromToken(startTokenIndex);
+      return;
+    }
     if (!('speechSynthesis' in window)) {
       runVisualPacerLoop(startTokenIndex);
       return;
