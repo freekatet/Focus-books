@@ -11,7 +11,7 @@
   <link rel="icon" type="image/png" href="./apple-touch-icon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <title>FocusBooks — Cognitive Audio-Visual Reader</title>
-  <link rel="stylesheet" href="./styles.css?v=16" />
+  <link rel="stylesheet" href="./styles.css?v=26" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -362,7 +362,19 @@
           <div class="settings-section">
             <h4>Kindle Mode</h4>
             <button id="btn-kindle-mode" class="theme-btn">Enable Kindle reading mode</button>
-            <p class="settings-hint">Paper-style page with all controls hidden. Double-tap the page to show or hide the controls. Shortcut: K.</p>
+            <button id="btn-kindle-paging" class="theme-btn" style="margin-top:8px">Page turning: Scroll</button>
+            <div id="gaze-settings" class="hidden" style="margin-top:12px">
+              <button id="btn-gaze-toggle" class="theme-btn">Eye tracking: Off</button>
+              <button id="btn-gaze-calibrate" class="theme-btn" style="margin-top:8px">Calibrate eye tracking</button>
+              <p class="settings-hint">Turns pages when you read near the bottom of the screen. Uses the front camera; nothing leaves your phone. Hold the phone at a steady reading distance.</p>
+            </div>
+            <p class="settings-hint">Paper-style page with all controls hidden. <strong>Scroll:</strong> double-tap the page to show or hide the controls. <strong>Tap pages:</strong> tap the right or left edge (or swipe) to turn the page, tap the middle for the controls. Shortcut: K.</p>
+          </div>
+
+          <div class="settings-section">
+            <h4>Notes &amp; Highlights</h4>
+            <button id="btn-open-notes" class="theme-btn">Open my notes &amp; highlights</button>
+            <p class="settings-hint">Press and hold any word to look it up or highlight its sentence. At the end of each chapter you can write a one-sentence summary; it shows as a recap when the next chapter starts.</p>
           </div>
 
           <div class="settings-section">
@@ -610,11 +622,49 @@
       <span id="kindle-footer-page"></span>
     </div>
 
+    <div id="gaze-cal" class="gaze-cal hidden">
+      <div class="gaze-cal-card">
+        <div id="gaze-cal-title" class="gaze-cal-title"></div>
+        <div id="gaze-cal-sub" class="gaze-cal-sub"></div>
+        <div class="gaze-cal-dot" id="gaze-cal-dot"></div>
+        <button id="btn-gaze-cal-next" class="primary-btn">Ready</button>
+        <button id="btn-gaze-cal-cancel" class="secondary-btn">Cancel</button>
+      </div>
+    </div>
+
+    <div id="word-menu" class="word-menu hidden">
+      <button id="wm-define" class="word-menu-btn"></button>
+      <button id="wm-highlight" class="word-menu-btn">Highlight sentence</button>
+    </div>
+
+    <div id="summary-sheet" class="summary-sheet hidden">
+      <div class="summary-card">
+        <div id="summary-title" class="summary-title">Summarizing this chapter…</div>
+        <div id="summary-text" class="summary-text hidden"></div>
+        <textarea id="summary-input" rows="3" class="hidden" placeholder="Write it in your own words…"></textarea>
+        <div class="summary-actions">
+          <button id="summary-skip" class="secondary-btn">Close</button>
+          <button id="summary-save" class="primary-btn hidden">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="notes-panel" class="notes-panel hidden">
+      <div class="notes-header">
+        <h3>Notes &amp; Highlights</h3>
+        <div>
+          <button id="notes-copy" class="secondary-btn">Copy all</button>
+          <button id="notes-close" class="icon-btn-sm">✕</button>
+        </div>
+      </div>
+      <div id="notes-body" class="notes-body"></div>
+    </div>
+
     <div id="toast-banner" class="toast-banner hidden"></div>
   </div>
 
-  <script src="./cognitive-engine.js?v=16"></script>
-  <script src="./epub-loader.js?v=16"></script>
-  <script src="./app.js?v=16"></script>
+  <script src="./cognitive-engine.js?v=26"></script>
+  <script src="./epub-loader.js?v=26"></script>
+  <script src="./app.js?v=26"></script>
 </body>
 </html>

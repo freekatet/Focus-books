@@ -2139,9 +2139,9 @@ body.kindle-mode .chapter-header-banner h1 {
 body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .tokens-container {
   font-family: "Bookerly", "Charter", "Iowan Old Style", Georgia, serif;
   line-height: 1.55;
-  text-align: justify;
-  -webkit-hyphens: auto;
-  hyphens: auto;
+  text-align: left;
+  -webkit-hyphens: manual;
+  hyphens: manual;
 }
 body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph {
   margin: 0;
@@ -2158,8 +2158,7 @@ body.kindle-mode .word {
 /* Make sure sentences/chunks flow inline so justified text reaches both margins */
 body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .tokens-container,
 body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph {
-  text-align: justify;
-  text-justify: inter-word;
+  text-align: left;
 }
 
 /* ---- Apple Books look: quiet running header + centered page count ---- */
@@ -2214,10 +2213,10 @@ body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-sta
   font-variant-ligatures: common-ligatures;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  line-height: 1.45;
-  text-align: justify;
-  -webkit-hyphens: auto;
-  hyphens: auto;
+  line-height: 1.7;
+  text-align: left;
+  -webkit-hyphens: manual;
+  hyphens: manual;
 }
 
 /* Chapter opening: simple large serif title, no ornaments or drop cap */
@@ -2252,3 +2251,241 @@ body.kindle-mode .reader-paragraph.scene-break {
   letter-spacing: 0.5em;
   color: var(--text-muted);
 }
+
+/* ---- Match Apple Books: wider side margins, left-aligned header, bare page number ---- */
+body.kindle-mode .reading-viewport {
+  padding-left: max(32px, 9vw);
+  padding-right: max(32px, 9vw);
+}
+body.kindle-mode .kindle-header {
+  text-align: left;
+  padding-left: max(32px, 9vw);
+  padding-right: max(32px, 9vw);
+  font-size: 13px;
+  font-weight: 500;
+  -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+body.kindle-mode .kindle-footer {
+  font-size: 13px;
+}
+
+/* ---- Kindle: tap-to-turn pages (no free scrolling; JS snaps to whole-line pages) ---- */
+body.kindle-mode.kindle-paged .reading-viewport {
+  overflow-y: hidden;
+  scroll-behavior: auto;
+}
+
+/* ================= FIT ALL MENUS INSIDE THE SCREEN (iOS safe areas) ================= */
+@media (max-width: 860px) {
+  /* Settings drawer: full-screen fixed overlay instead of an in-flow flex child pushed off-screen */
+  .settings-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-left: none;
+    overflow: hidden;
+    z-index: 98;
+  }
+  .settings-drawer .settings-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  }
+  .sidebar {
+    height: 100dvh;
+    box-sizing: border-box;
+  }
+  .sidebar .chapter-list {
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Options hub: never taller than the visible area below the notch */
+.options-hub-card {
+  max-height: calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+.options-hub-body {
+  min-height: 0;
+}
+
+/* Import / other modals */
+.modal-card {
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+}
+
+/* Floating YouTube player stays on screen */
+.yt-dock-panel {
+  max-width: calc(100vw - 24px);
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---- Eye-tracking calibration overlay ---- */
+.gaze-cal {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(255, 255, 255, 0.96);
+  color: #111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, env(safe-area-inset-top, 0px)) 24px max(24px, env(safe-area-inset-bottom, 0px));
+}
+.gaze-cal.hidden { display: none !important; }
+.gaze-cal-card { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; max-width: 420px; }
+.gaze-cal-title { font-size: 20px; font-weight: 700; }
+.gaze-cal-sub { font-size: 14px; color: #555; line-height: 1.4; }
+.gaze-cal-dot {
+  position: fixed;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  border-radius: 50%;
+  background: #e11d48;
+  box-shadow: 0 0 0 8px rgba(225, 29, 72, 0.2);
+}
+
+/* Kindle: leave room below the chapter buttons so they scroll fully above the page-number footer */
+body.kindle-mode .reading-viewport {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 110px);
+}
+body.kindle-mode .chapter-end-nav {
+  margin-top: 40px;
+  position: relative;
+  z-index: 11;
+}
+
+/* ================= NOTES, HIGHLIGHTS, DEFINE, RECAP ================= */
+.word { -webkit-touch-callout: none; }
+.reader-sentence.saved-highlight {
+  background-color: rgba(250, 204, 21, 0.38);
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.chapter-recap {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent-primary, #f59e0b);
+  background: var(--bg-secondary);
+  color: var(--text-remainder);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  border-radius: 0 8px 8px 0;
+}
+.chapter-recap b { color: var(--text-main); }
+
+.word-menu {
+  position: fixed;
+  z-index: 140;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: #1c1c1e;
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+}
+.word-menu.hidden { display: none !important; }
+.word-menu-btn {
+  background: none;
+  border: none;
+  color: #fff;
+  font: 500 14px -apple-system, BlinkMacSystemFont, sans-serif;
+  padding: 9px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.word-menu-btn:active { background: rgba(255, 255, 255, 0.15); }
+
+.summary-sheet {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 135;
+  padding: 0 12px max(12px, env(safe-area-inset-bottom, 0px));
+}
+.summary-sheet.hidden { display: none !important; }
+.summary-card {
+  max-width: 560px;
+  margin: 0 auto;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-focus);
+  border-radius: 16px;
+  box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.35);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.summary-title { font-size: 15px; font-weight: 700; color: var(--text-main); }
+.summary-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-main);
+  font: 16px -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.summary-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.notes-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 125;
+  background: var(--bg-primary);
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  height: 100dvh;
+  box-sizing: border-box;
+}
+.notes-panel.hidden { display: none !important; }
+.notes-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.notes-header h3 { font-size: 16px; }
+.notes-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 32px; -webkit-overflow-scrolling: touch; }
+.notes-ch { margin: 18px 0 6px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+.notes-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.notes-item.summary { border-left: 3px solid var(--accent-primary, #f59e0b); }
+.notes-item .txt { flex: 1; }
+.notes-item button { background: none; border: none; color: var(--text-muted); font-size: 16px; padding: 0 4px; }
+.notes-empty { color: var(--text-muted); padding: 24px 4px; }
+
+.summary-text { font-size: 15px; line-height: 1.5; color: var(--text-main); }
+.summary-card .hidden { display: none !important; }

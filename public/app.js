@@ -1106,6 +1106,10 @@
 
   function centerElementInViewport(targetEl) {
     if (!targetEl || !el.readingViewport) return;
+    if (document.body.classList.contains('kindle-mode') && document.body.classList.contains('kindle-paged') && window.__kindleEnsureVisible) {
+      window.__kindleEnsureVisible(targetEl);
+      return;
+    }
     const viewport = el.readingViewport;
     const viewRect = viewport.getBoundingClientRect();
     const targetRect = targetEl.getBoundingClientRect();
@@ -2787,13 +2791,74 @@
     const kindleHeaderTitle = document.getElementById('kindle-header-title');
     const kindleFooterPage = document.getElementById('kindle-footer-page');
 
+    // ----- Whole-line page geometry (used by "Tap pages") -----
+    function kindleMetrics() {
+      const cs = getComputedStyle(kindleViewport);
+      const padT = parseFloat(cs.paddingTop) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      const container = document.getElementById('tokens-container');
+      const ccs = getComputedStyle(container);
+      const lh = parseFloat(ccs.lineHeight) || (parseFloat(ccs.fontSize) || 20) * 1.7;
+      const avail = kindleViewport.clientHeight - padT - padB;
+      const step = Math.max(1, Math.floor(avail / lh)) * lh;
+      const firstPara = container.querySelector('.reader-paragraph');
+      let firstY = padT;
+      if (firstPara) {
+        firstY = firstPara.getBoundingClientRect().top - kindleViewport.getBoundingClientRect().top + kindleViewport.scrollTop;
+      }
+      const n0 = Math.max(1, Math.floor((padT + avail - firstY) / lh));
+      const s1 = firstY + n0 * lh - padT;
+      const maxS = Math.max(0, kindleViewport.scrollHeight - kindleViewport.clientHeight);
+      const total = maxS <= 1 ? 1 : 2 + Math.max(0, Math.ceil((maxS - s1) / step));
+      return { padT, avail, lh, step, s1, maxS, total };
+    }
+    function kindlePageStart(k, m) {
+      return k <= 0 ? 0 : Math.min(m.s1 + (k - 1) * m.step, m.maxS);
+    }
+    function kindleCurrentPage(m) {
+      const S = kindleViewport.scrollTop;
+      if (S < m.s1 - 2) return 0;
+      return Math.min(m.total - 1, 1 + Math.round((S - m.s1) / m.step));
+    }
+    function kindleGoToPage(k) {
+      const m = kindleMetrics();
+      const target = Math.max(0, Math.min(m.total - 1, k));
+      kindleViewport.scrollTop = kindlePageStart(target, m);
+      updateKindleFooter();
+    }
+    function kindleTurn(dir) {
+      const m = kindleMetrics();
+      const cur = kindleCurrentPage(m);
+      const next = cur + dir;
+      if (next >= m.total) {
+        document.getElementById('btn-next-chapter-stage')?.click();
+        kindleViewport.scrollTop = 0;
+      } else if (next < 0) {
+        document.getElementById('btn-prev-chapter-stage')?.click();
+      } else {
+        kindleGoToPage(next);
+      }
+    }
+    // Used by karaoke/audio follow: turn to the page that contains the active line
+    window.__kindleEnsureVisible = function (targetEl) {
+      const m = kindleMetrics();
+      const y = targetEl.getBoundingClientRect().top - kindleViewport.getBoundingClientRect().top + kindleViewport.scrollTop;
+      const k = y < m.s1 + m.padT ? 0 : 1 + Math.floor((y - (m.s1 + m.padT)) / m.step);
+      if (k !== kindleCurrentPage(m)) kindleGoToPage(k);
+    };
+
     function updateKindleFooter() {
       if (!document.body.classList.contains('kindle-mode')) return;
-      const vh = Math.max(1, kindleViewport.clientHeight);
-      const total = Math.max(1, Math.ceil(kindleViewport.scrollHeight / vh));
-      const page = Math.max(1, Math.min(total, Math.floor((kindleViewport.scrollTop + vh * 0.5) / vh) + 1));
-      kindleHeaderTitle.textContent = state.parsedChapter?.title || state.book?.title || '';
-      kindleFooterPage.textContent = `Page ${page} of ${total}`;
+      let page;
+      if (document.body.classList.contains('kindle-paged')) {
+        page = kindleCurrentPage(kindleMetrics()) + 1;
+      } else {
+        const vh = Math.max(1, kindleViewport.clientHeight);
+        const total = Math.max(1, Math.ceil(kindleViewport.scrollHeight / vh));
+        page = Math.max(1, Math.min(total, Math.floor((kindleViewport.scrollTop + vh * 0.5) / vh) + 1));
+      }
+      kindleHeaderTitle.textContent = state.book?.title || state.parsedChapter?.title || '';
+      kindleFooterPage.textContent = String(page);
     }
 
     // Mark ornament-only paragraphs (***, * * *, ---) as scene breaks
@@ -2817,8 +2882,21 @@
       }
     }
 
-    function setKindleMode(on) {
+    function setKindleMode(on, restoring) {
       document.body.classList.toggle('kindle-mode', on);
+      try { window.webkit?.messageHandlers?.fbKindle?.postMessage(on); } catch (_) {}
+      // White page by default; remember and restore the previous theme
+      if (!restoring) {
+        try {
+          if (on) {
+            localStorage.setItem('focusbooks_pre_kindle_theme', document.documentElement.getAttribute('data-theme') || 'bw-dark');
+            applyTheme('bw-light');
+          } else {
+            const prev = localStorage.getItem('focusbooks_pre_kindle_theme');
+            if (prev) applyTheme(prev);
+          }
+        } catch (_) {}
+      }
       setKindleUI(false);
       if (kindleBtn) {
         kindleBtn.classList.toggle('active', on);
@@ -2841,10 +2919,61 @@
     }).observe(document.getElementById('tokens-container'), { childList: true });
     window.addEventListener('resize', updateKindleFooter);
 
+    // Page turning: 'scroll' (default) or 'tap'
+    const pagingBtn = document.getElementById('btn-kindle-paging');
+    function setKindlePaging(mode, quiet) {
+      const tap = mode === 'tap';
+      document.body.classList.toggle('kindle-paged', tap);
+      if (pagingBtn) pagingBtn.textContent = tap ? 'Page turning: Tap pages' : 'Page turning: Scroll';
+      try { localStorage.setItem('focusbooks_kindle_paging', tap ? 'tap' : 'scroll'); } catch (_) {}
+      if (tap) kindleGoToPage(kindleCurrentPage(kindleMetrics()));
+      updateKindleFooter();
+      if (!quiet) showToast(tap ? 'Tap the right/left edge to turn pages, middle for controls' : 'Scrolling — double-tap for controls', 3500);
+    }
+    if (pagingBtn) {
+      pagingBtn.addEventListener('click', () => setKindlePaging(document.body.classList.contains('kindle-paged') ? 'scroll' : 'tap'));
+    }
+    window.addEventListener('resize', () => {
+      if (document.body.classList.contains('kindle-mode') && document.body.classList.contains('kindle-paged')) kindleGoToPage(kindleCurrentPage(kindleMetrics()));
+    });
+    // In tap-pages mode a tap must not also seek audio by hitting a word
+    kindleViewport.addEventListener('click', (e) => {
+      if (e.target.closest('button, a, input, select, textarea')) return; // chapter buttons etc. still work
+      if (document.body.classList.contains('kindle-mode') && document.body.classList.contains('kindle-paged')) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, true);
+
+    let downX = 0, downY = 0;
+    document.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+    const UI_SELECTOR = '.top-bar, .transport-bar, .sidebar, .settings-drawer, .yt-dock-panel, button, a, input, select, textarea';
+
+    function kindlePagedPointerUp(e) {
+      if (e.target.closest(UI_SELECTOR)) return;
+      const overlay = document.getElementById('pocket-lock-overlay');
+      if (overlay && !overlay.classList.contains('hidden')) return;
+      const dx = e.clientX - downX, dy = e.clientY - downY;
+      if (document.body.classList.contains('kindle-ui')) {
+        if (Math.hypot(dx, dy) < 12) setKindleUI(false);
+        return;
+      }
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        kindleTurn(dx < 0 ? 1 : -1);
+        return;
+      }
+      if (Math.hypot(dx, dy) >= 12) return;
+      const w = window.innerWidth;
+      if (e.clientX > w * 0.7) kindleTurn(1);
+      else if (e.clientX < w * 0.3) kindleTurn(-1);
+      else setKindleUI(true);
+    }
+
     // Own double-tap detection (iOS WebKit does not reliably fire dblclick)
     let lastTapT = 0, lastTapX = 0, lastTapY = 0;
     document.addEventListener('pointerup', (e) => {
       if (!document.body.classList.contains('kindle-mode')) return;
+      if (document.body.classList.contains('kindle-paged')) { kindlePagedPointerUp(e); return; }
       if (e.target.closest('.top-bar, .transport-bar, .sidebar, .settings-drawer, .yt-dock-panel, button, a, input, select, textarea')) return;
       const overlay = document.getElementById('pocket-lock-overlay');
       if (overlay && !overlay.classList.contains('hidden')) return;
@@ -2858,8 +2987,486 @@
     });
 
     try {
-      if (localStorage.getItem('focusbooks_kindle') === '1') setKindleMode(true);
+      if (localStorage.getItem('focusbooks_kindle_paging') === 'tap') setKindlePaging('tap', true);
+      if (localStorage.getItem('focusbooks_kindle') === '1') {
+        setKindleMode(true, true);
+        applyTheme('bw-light'); // theme isn't persisted across launches; Kindle mode is white
+      }
     } catch (_) {}
+
+    // ===== Eye tracking (native iOS app, ARKit face tracking) =====
+    const hasGaze = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fbGaze);
+    const gazeSettings = document.getElementById('gaze-settings');
+    const gazeToggle = document.getElementById('btn-gaze-toggle');
+    const gazeCalBtn = document.getElementById('btn-gaze-calibrate');
+    const gazeCal = document.getElementById('gaze-cal');
+    const gz = { on: false, T: null, B: null, last: null, avg: [], calStep: 0, t: 0.5, since: 0, lastTurn: 0, v: 0 };
+    try {
+      const saved = JSON.parse(localStorage.getItem('focusbooks_gaze_cal') || 'null');
+      if (saved && saved.T && saved.B) { gz.T = saved.T; gz.B = saved.B; }
+    } catch (_) {}
+
+    if (hasGaze && gazeSettings) gazeSettings.classList.remove('hidden');
+
+    function gazeSetOn(on) {
+      gz.on = on;
+      gazeToggle.textContent = on ? 'Eye tracking: On' : 'Eye tracking: Off';
+      gazeToggle.classList.toggle('active', on);
+      try { window.webkit.messageHandlers.fbGaze.postMessage(on); } catch (_) {}
+      try { localStorage.setItem('focusbooks_gaze_on', on ? '1' : '0'); } catch (_) {}
+      if (!on) gz.v = 0;
+    }
+    window.__fbGazeStatus = (st) => {
+      if (st === 'denied') { gazeSetOn(false); showToast('Camera access denied. Enable it in Settings > FocusBooks.', 5000); }
+      else if (st === 'unsupported') { gazeSetOn(false); showToast('Eye tracking needs an iPhone with Face ID.', 5000); }
+    };
+
+    function gazeMean(list) {
+      const n = list.length || 1;
+      return { x: list.reduce((a, p) => a + p.x, 0) / n, y: list.reduce((a, p) => a + p.y, 0) / n };
+    }
+
+    function gazeCalStep(step) {
+      gz.calStep = step;
+      const title = document.getElementById('gaze-cal-title');
+      const sub = document.getElementById('gaze-cal-sub');
+      const dot = document.getElementById('gaze-cal-dot');
+      const nextBtn = document.getElementById('btn-gaze-cal-next');
+      if (step === 1) {
+        title.textContent = 'Look at the red dot at the top';
+        sub.textContent = 'Hold the phone at your normal reading distance, keep your head still, then tap Ready.';
+        dot.style.top = 'calc(max(24px, env(safe-area-inset-top, 0px)) + 8px)'; dot.style.bottom = '';
+        nextBtn.textContent = 'Ready';
+      } else if (step === 2) {
+        title.textContent = 'Now look at the red dot at the bottom';
+        sub.textContent = 'Keep your head still, then tap Ready.';
+        dot.style.bottom = 'calc(max(24px, env(safe-area-inset-bottom, 0px)) + 8px)'; dot.style.top = '';
+        nextBtn.textContent = 'Ready';
+      }
+    }
+    function gazeCalStart() {
+      if (!hasGaze) return;
+      if (!gz.on) gazeSetOn(true);
+      setKindleUI(false);
+      el.settingsDrawer.classList.add('hidden');
+      gazeCal.classList.remove('hidden');
+      gz.avg = [];
+      gazeCalStep(1);
+    }
+    function gazeCalFinish() {
+      gazeCal.classList.add('hidden');
+      gz.calStep = 0;
+      try { localStorage.setItem('focusbooks_gaze_cal', JSON.stringify({ T: gz.T, B: gz.B })); } catch (_) {}
+      showToast('Eye tracking calibrated', 2500);
+    }
+    document.getElementById('btn-gaze-cal-next')?.addEventListener('click', () => {
+      // Use the average of recent samples while the user looked at the dot
+      const m = gazeMean(gz.avg.slice(-20));
+      if (!gz.avg.length) { showToast('No face detected yet. Look at the screen and try again.', 3500); return; }
+      if (gz.calStep === 1) { gz.T = m; gz.avg = []; gazeCalStep(2); }
+      else if (gz.calStep === 2) {
+        gz.B = m;
+        const dx = gz.B.x - gz.T.x, dy = gz.B.y - gz.T.y;
+        if (Math.hypot(dx, dy) < 0.004) {
+          showToast('Could not tell top from bottom. Move your eyes more and retry.', 4000);
+          gazeCalStart();
+          return;
+        }
+        gazeCalFinish();
+      }
+    });
+    document.getElementById('btn-gaze-cal-cancel')?.addEventListener('click', () => {
+      gazeCal.classList.add('hidden');
+      gz.calStep = 0;
+    });
+    gazeToggle?.addEventListener('click', () => {
+      if (gz.on) { gazeSetOn(false); return; }
+      gazeSetOn(true);
+      if (!gz.T || !gz.B) gazeCalStart();
+    });
+    gazeCalBtn?.addEventListener('click', gazeCalStart);
+
+    // Raw gaze sample (metres on the camera plane) from the native shell, ~20 Hz
+    window.__fbGazeRaw = (x, y) => {
+      if (!gz.on) return;
+      gz.last = { x, y };
+      if (gz.calStep) { gz.avg.push({ x, y }); if (gz.avg.length > 60) gz.avg.shift(); return; }
+      if (!gz.T || !gz.B) return;
+      const dx = gz.B.x - gz.T.x, dy = gz.B.y - gz.T.y;
+      const len2 = dx * dx + dy * dy;
+      const t = ((x - gz.T.x) * dx + (y - gz.T.y) * dy) / len2; // 0 = top of text, 1 = bottom
+      gz.t = gz.t + (t - gz.t) * 0.35;
+      gazeAct(gz.t);
+    };
+
+    function gazeActive() {
+      return gz.on && !gz.calStep && document.body.classList.contains('kindle-mode')
+        && !document.body.classList.contains('kindle-ui') && !document.hidden;
+    }
+    function gazeAct(t) {
+      const now = performance.now();
+      if (!gazeActive()) { gz.since = 0; gz.v = 0; return; }
+      if (document.body.classList.contains('kindle-paged')) {
+        // Reading the last lines of the page for ~0.6 s turns the page
+        if (t > 0.82) {
+          if (!gz.since) gz.since = now;
+          if (now - gz.since > 600 && now - gz.lastTurn > 1500) {
+            gz.lastTurn = now; gz.since = 0;
+            kindleTurn(1);
+          }
+        } else {
+          gz.since = 0;
+        }
+      } else {
+        // Scroll mode: the lower in the page you read, the faster the text rises
+        gz.v = t > 0.55 ? Math.min(1, (t - 0.55) / 0.4) : 0;
+      }
+    }
+    let gzLoopT = performance.now();
+    (function gazeLoop(now) {
+      const dt = Math.min(0.1, (now - gzLoopT) / 1000);
+      gzLoopT = now;
+      if (gz.v > 0 && gazeActive() && !document.body.classList.contains('kindle-paged')) {
+        kindleViewport.scrollTop += gz.v * gz.v * 160 * dt;
+      }
+      requestAnimationFrame(gazeLoop);
+    })(performance.now());
+    try {
+      if (hasGaze && localStorage.getItem('focusbooks_gaze_on') === '1' && gz.T && gz.B) gazeSetOn(true);
+    } catch (_) {}
+
+    // ===== Notes: chapter summaries, saved highlights, define =====
+    const NOTES_KEY = 'focusbooks_notes';
+    function loadNotes() {
+      try { return JSON.parse(localStorage.getItem(NOTES_KEY) || '{}'); } catch (_) { return {}; }
+    }
+    function saveNotes(all) {
+      try { localStorage.setItem(NOTES_KEY, JSON.stringify(all)); } catch (_) {}
+    }
+    function bookNotes(all) {
+      const id = state.book?.id || 'book';
+      if (!all[id]) all[id] = { summaries: {}, highlights: [] };
+      return all[id];
+    }
+    function chapterLabel(idx) {
+      return state.book?.chapters?.[idx]?.title || `Chapter ${idx + 1}`;
+    }
+    function sentenceText(sIdx) {
+      const pc = state.parsedChapter;
+      const sent = pc?.sentences?.[sIdx];
+      if (!sent) return '';
+      return sent.tokenIndices.map((i) => pc.tokens[i].raw).join(' ');
+    }
+
+    // Recap of the previous chapter + saved highlight styling, re-applied whenever the chapter DOM rebuilds
+    function applyNotesToDOM() {
+      const all = loadNotes();
+      const bn = all[state.book?.id || 'book'];
+      document.querySelectorAll('.chapter-recap').forEach((n) => n.remove());
+      const idx = state.currentChapterIndex;
+      const prev = bn?.summaries?.[idx - 1];
+      const banner = document.querySelector('.chapter-header-banner');
+      if (prev && banner) {
+        const d = document.createElement('div');
+        d.className = 'chapter-recap';
+        const b = document.createElement('b');
+        b.textContent = 'Previously: ';
+        d.appendChild(b);
+        d.appendChild(document.createTextNode(prev.text));
+        banner.appendChild(d);
+      }
+      (bn?.highlights || []).forEach((h) => {
+        if (h.ch === idx && state.domSentenceEls?.[h.s]) state.domSentenceEls[h.s].classList.add('saved-highlight');
+      });
+    }
+    new MutationObserver(applyNotesToDOM).observe(document.getElementById('tokens-container'), { childList: true });
+
+    // ----- Long-press a word: Define / Highlight sentence -----
+    const wordMenu = document.getElementById('word-menu');
+    const wmDefine = document.getElementById('wm-define');
+    const wmHighlight = document.getElementById('wm-highlight');
+    let menuWord = '', menuSentence = -1, lpTimer = null, lpStart = null, lpFired = false;
+
+    function hideWordMenu() { wordMenu.classList.add('hidden'); }
+    function showWordMenu(x, y, word, sIdx) {
+      menuWord = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      menuSentence = sIdx;
+      wmDefine.textContent = `Define “${menuWord}”`;
+      const hl = (bookNotes(loadNotes()).highlights || []).some((h) => h.ch === state.currentChapterIndex && h.s === sIdx);
+      wmHighlight.textContent = hl ? 'Remove highlight' : 'Highlight sentence';
+      wordMenu.classList.remove('hidden');
+      const r = wordMenu.getBoundingClientRect();
+      const left = Math.max(8, Math.min(window.innerWidth - r.width - 8, x - r.width / 2));
+      const top = y - r.height - 14 < 8 ? y + 22 : y - r.height - 14;
+      wordMenu.style.left = left + 'px';
+      wordMenu.style.top = top + 'px';
+    }
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest || !e.target.closest('#word-menu')) hideWordMenu();
+      const w = e.target.closest && e.target.closest('.word');
+      if (!w) return;
+      lpFired = false;
+      lpStart = { x: e.clientX, y: e.clientY };
+      clearTimeout(lpTimer);
+      lpTimer = setTimeout(() => {
+        lpFired = true;
+        const sIdx = state.parsedChapter?.tokens?.[parseInt(w.dataset.tokenIdx, 10)]?.sentenceIndex;
+        showWordMenu(lpStart.x, lpStart.y, w.textContent, sIdx);
+      }, 480);
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (lpTimer && lpStart && Math.hypot(e.clientX - lpStart.x, e.clientY - lpStart.y) > 10) { clearTimeout(lpTimer); lpTimer = null; }
+    });
+    ['pointerup', 'pointercancel'].forEach((ev) => document.addEventListener(ev, () => { clearTimeout(lpTimer); lpTimer = null; }));
+    // The tap that ends a long-press must not also seek audio / turn the page
+    document.addEventListener('click', (e) => {
+      if (lpFired) { lpFired = false; e.stopPropagation(); e.preventDefault(); }
+    }, true);
+    document.addEventListener('contextmenu', (e) => { if (e.target.closest && e.target.closest('.word')) e.preventDefault(); });
+
+    wmDefine.addEventListener('click', () => {
+      hideWordMenu();
+      try {
+        if (window.webkit?.messageHandlers?.fbDefine) window.webkit.messageHandlers.fbDefine.postMessage(menuWord);
+        else window.open(`https://en.wiktionary.org/wiki/${encodeURIComponent(menuWord.toLowerCase())}`, '_blank');
+      } catch (_) {}
+    });
+    window.__fbDefineMissing = () => showToast('No definition found for that word', 2500);
+    wmHighlight.addEventListener('click', () => {
+      hideWordMenu();
+      if (menuSentence < 0) return;
+      const all = loadNotes();
+      const bn = bookNotes(all);
+      const idx = state.currentChapterIndex;
+      const at = bn.highlights.findIndex((h) => h.ch === idx && h.s === menuSentence);
+      if (at >= 0) {
+        bn.highlights.splice(at, 1);
+        state.domSentenceEls?.[menuSentence]?.classList.remove('saved-highlight');
+      } else {
+        bn.highlights.push({ ch: idx, s: menuSentence, text: sentenceText(menuSentence), ts: Date.now() });
+        state.domSentenceEls?.[menuSentence]?.classList.add('saved-highlight');
+        showToast('Highlight saved', 1800);
+      }
+      saveNotes(all);
+    });
+
+    // ----- End-of-chapter AI summary (on-device Apple Intelligence, else OpenAI key, else write your own) -----
+    const sumSheet = document.getElementById('summary-sheet');
+    const sumInput = document.getElementById('summary-input');
+    const sumTitle = document.getElementById('summary-title');
+    const sumText = document.getElementById('summary-text');
+    const sumSaveBtn = document.getElementById('summary-save');
+    let sumChapter = -1;
+    const sumSkipped = new Set();
+    const sumPending = new Map();
+    let sumReqId = 0;
+
+    window.__fbSummaryResult = (id, text) => {
+      const cb = sumPending.get(id);
+      if (cb) { sumPending.delete(id); cb(text); }
+    };
+
+    function chapterPlainText() {
+      const pc = state.parsedChapter;
+      return pc ? pc.tokens.map((t) => t.raw).join(' ') : '';
+    }
+
+    async function generateSummary(text, opts) {
+      if (!text) return null;
+      if (window.webkit?.messageHandlers?.fbSummarize) {
+        const viaNative = await new Promise((resolve) => {
+          const id = ++sumReqId;
+          sumPending.set(id, resolve);
+          setTimeout(() => { if (sumPending.delete(id)) resolve(null); }, 120000);
+          window.webkit.messageHandlers.fbSummarize.postMessage({ id, text });
+        });
+        if (viaNative) return viaNative;
+      }
+      if (state.openAIKey && !(opts && opts.nativeOnly)) {
+        try {
+          const words = text.split(/\s+/);
+          const clipped = words.length > 24000 ? words.slice(0, 24000).join(' ') : text;
+          const res = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.openAIKey}` },
+            body: JSON.stringify({
+              model: 'gpt-4o-mini',
+              messages: [
+                { role: 'system', content: 'Summarize book chapters in 2-3 plain sentences so a reader can remember what happened. Only use what is in the text.' },
+                { role: 'user', content: clipped }
+              ]
+            })
+          });
+          const data = await res.json();
+          return data?.choices?.[0]?.message?.content?.trim() || null;
+        } catch (_) { /* fall through */ }
+      }
+      return null;
+    }
+
+    function showSummaryManual() {
+      sumTitle.textContent = 'Couldn\u2019t summarize automatically. In one sentence, what was it about?';
+      sumText.classList.add('hidden');
+      sumInput.classList.remove('hidden');
+      sumSaveBtn.classList.remove('hidden');
+      sumInput.value = '';
+    }
+
+    function summaryKey(idx) { return `${state.book?.id || 'book'}:${idx}`; }
+
+    // ----- Background pre-generation (on-device only, so it costs nothing) -----
+    const sumPromises = new Map();
+    const sumBgFailed = new Set();
+    let prefetchTimer = null;
+
+    function saveAiSummary(idx, summary, shown) {
+      const all = loadNotes();
+      bookNotes(all).summaries[idx] = { text: summary, ts: Date.now(), ai: true, shown: !!shown };
+      saveNotes(all);
+    }
+
+    async function prefetchSummary() {
+      if (!window.webkit?.messageHandlers?.fbSummarize || !state.book) return;
+      const idx = state.currentChapterIndex;
+      const key = summaryKey(idx);
+      if (sumPromises.has(key) || sumBgFailed.has(key)) return;
+      if (bookNotes(loadNotes()).summaries[idx]) return;
+      const text = chapterPlainText();
+      if (text.split(/\s+/).length < 150) return; // too short to need a recap
+      const promise = generateSummary(text, { nativeOnly: true });
+      sumPromises.set(key, promise);
+      const summary = await promise;
+      sumPromises.delete(key);
+      if (summary) saveAiSummary(idx, summary, false);
+      else sumBgFailed.add(key);
+    }
+    // Start shortly after a chapter opens, once the reader has settled on it
+    new MutationObserver(() => {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = setTimeout(prefetchSummary, 6000);
+    }).observe(document.getElementById('tokens-container'), { childList: true });
+
+    async function maybeAskSummary() {
+      if (!state.book || !sumSheet.classList.contains('hidden')) return;
+      if (kindleViewport.scrollTop < 150) return;
+      const idx = state.currentChapterIndex;
+      const key = summaryKey(idx);
+      if (sumSkipped.has(key)) return;
+      const existing = bookNotes(loadNotes()).summaries[idx];
+      if (existing && existing.shown !== false) return; // already seen / written by you
+
+      sumChapter = idx;
+      sumInput.classList.add('hidden');
+      sumSaveBtn.classList.add('hidden');
+      sumText.classList.add('hidden');
+      sumSheet.classList.remove('hidden');
+
+      let summary = existing ? existing.text : null;
+      if (!summary) {
+        sumTitle.textContent = 'Summarizing this chapter…';
+        const inFlight = sumPromises.get(key);
+        summary = inFlight ? await inFlight : null;
+        if (!summary) summary = bookNotes(loadNotes()).summaries[idx]?.text || null; // prefetch may have just saved it
+        if (!summary) summary = await generateSummary(chapterPlainText());
+      }
+      if (sumSheet.classList.contains('hidden') || sumChapter !== idx) return; // closed or chapter changed meanwhile
+      if (summary) {
+        saveAiSummary(idx, summary, true);
+        sumTitle.textContent = 'Chapter recap';
+        sumText.textContent = summary;
+        sumText.classList.remove('hidden');
+      } else {
+        showSummaryManual();
+      }
+    }
+    const endNav = document.querySelector('.chapter-end-nav');
+    if (endNav && 'IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        if (entries.some((en) => en.isIntersecting)) maybeAskSummary();
+      }, { root: kindleViewport, threshold: 0.6 }).observe(endNav);
+    }
+    document.getElementById('summary-skip').addEventListener('click', () => {
+      sumSkipped.add(summaryKey(sumChapter));
+      sumSheet.classList.add('hidden');
+    });
+    sumSaveBtn.addEventListener('click', () => {
+      const text = sumInput.value.trim();
+      if (text) {
+        const all = loadNotes();
+        bookNotes(all).summaries[sumChapter] = { text, ts: Date.now(), shown: true };
+        saveNotes(all);
+        showToast('Saved. It will show as a recap in the next chapter.', 3000);
+      }
+      sumSheet.classList.add('hidden');
+    });
+    // Moving to another chapter just closes the sheet
+    new MutationObserver(() => sumSheet.classList.add('hidden')).observe(document.getElementById('tokens-container'), { childList: true });
+
+    // ----- Notes & highlights panel -----
+    const notesPanel = document.getElementById('notes-panel');
+    const notesBody = document.getElementById('notes-body');
+    function renderNotes() {
+      const bn = bookNotes(loadNotes());
+      notesBody.innerHTML = '';
+      const chapters = new Set([...Object.keys(bn.summaries).map(Number), ...bn.highlights.map((h) => h.ch)]);
+      if (!chapters.size) {
+        notesBody.innerHTML = '<div class="notes-empty">Nothing yet. Press and hold a word to highlight its sentence, and write a one-sentence summary at the end of a chapter.</div>';
+        return;
+      }
+      [...chapters].sort((a, b) => a - b).forEach((ch) => {
+        const h = document.createElement('div');
+        h.className = 'notes-ch';
+        h.textContent = chapterLabel(ch);
+        notesBody.appendChild(h);
+        const add = (cls, text, onDelete) => {
+          const row = document.createElement('div');
+          row.className = 'notes-item ' + cls;
+          const t = document.createElement('div');
+          t.className = 'txt';
+          t.textContent = text;
+          const del = document.createElement('button');
+          del.textContent = '✕';
+          del.setAttribute('aria-label', 'Delete');
+          del.addEventListener('click', onDelete);
+          row.append(t, del);
+          notesBody.appendChild(row);
+        };
+        if (bn.summaries[ch]) {
+          add('summary', 'Summary: ' + bn.summaries[ch].text, () => {
+            const all = loadNotes(); delete bookNotes(all).summaries[ch]; saveNotes(all); renderNotes(); applyNotesToDOM();
+          });
+        }
+        bn.highlights.filter((x) => x.ch === ch).forEach((x) => {
+          add('highlight', x.text, () => {
+            const all = loadNotes();
+            const b = bookNotes(all);
+            b.highlights = b.highlights.filter((y) => !(y.ch === x.ch && y.s === x.s));
+            saveNotes(all); renderNotes();
+            if (ch === state.currentChapterIndex) state.domSentenceEls?.[x.s]?.classList.remove('saved-highlight');
+          });
+        });
+      });
+    }
+    document.getElementById('btn-open-notes').addEventListener('click', () => {
+      el.settingsDrawer.classList.add('hidden');
+      renderNotes();
+      notesPanel.classList.remove('hidden');
+    });
+    document.getElementById('notes-close').addEventListener('click', () => notesPanel.classList.add('hidden'));
+    document.getElementById('notes-copy').addEventListener('click', async () => {
+      const bn = bookNotes(loadNotes());
+      const lines = [state.book?.title || 'Notes', ''];
+      new Set([...Object.keys(bn.summaries).map(Number), ...bn.highlights.map((h) => h.ch)]);
+      [...new Set([...Object.keys(bn.summaries).map(Number), ...bn.highlights.map((h) => h.ch)])].sort((a, b) => a - b).forEach((ch) => {
+        lines.push(chapterLabel(ch));
+        if (bn.summaries[ch]) lines.push('Summary: ' + bn.summaries[ch].text);
+        bn.highlights.filter((x) => x.ch === ch).forEach((x) => lines.push('• ' + x.text));
+        lines.push('');
+      });
+      try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Copied', 1500); }
+      catch (_) { showToast('Could not copy', 2000); }
+    });
 
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
