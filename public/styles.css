@@ -2058,3 +2058,197 @@ html, body {
   border-radius: 999px;
 }
 
+
+/* ================= KINDLE READING MODE ================= */
+.settings-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.kindle-footer {
+  display: none;
+}
+
+body.kindle-mode {
+  --kindle-measure: 640px;
+}
+
+body.kindle-mode .reading-viewport {
+  padding: max(28px, env(safe-area-inset-top, 0px)) 24px max(56px, env(safe-area-inset-bottom, 0px));
+  scroll-behavior: auto;
+  scrollbar-width: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body.kindle-mode .reading-viewport::-webkit-scrollbar { display: none; }
+
+body.kindle-mode .document-stage {
+  max-width: var(--kindle-measure);
+}
+
+/* Chrome slides in over the page instead of resizing it */
+body.kindle-mode .top-bar,
+body.kindle-mode .transport-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  transition: transform 0.22s ease, opacity 0.22s ease;
+}
+body.kindle-mode .top-bar { top: 0; }
+body.kindle-mode .transport-bar { bottom: 0; }
+body.kindle-mode:not(.kindle-ui) .top-bar {
+  transform: translateY(-110%);
+  opacity: 0;
+  pointer-events: none;
+}
+body.kindle-mode:not(.kindle-ui) .transport-bar {
+  transform: translateY(110%);
+  opacity: 0;
+  pointer-events: none;
+}
+body.kindle-mode:not(.kindle-ui) .sidebar,
+body.kindle-mode:not(.kindle-ui) .settings-drawer,
+body.kindle-mode:not(.kindle-ui) .yt-dock-panel {
+  display: none !important;
+}
+
+/* Page typography */
+body.kindle-mode .chapter-header-banner {
+  border-bottom: none;
+  text-align: center;
+  margin: 8vh 0 6vh;
+  padding: 0;
+}
+body.kindle-mode .chapter-kicker,
+body.kindle-mode .chapter-meta-bar {
+  display: none;
+}
+body.kindle-mode .chapter-header-banner h1 {
+  font-size: 1.5em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* Paper typography only for the flowing-text modes; chunking, karaoke, bionic emphasis
+   and highlights keep working exactly as in the normal reader. */
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .tokens-container {
+  font-family: "Bookerly", "Charter", "Iowan Old Style", Georgia, serif;
+  line-height: 1.55;
+  text-align: justify;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  text-indent: 1.4em;
+}
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph:first-child {
+  text-indent: 0;
+}
+body.kindle-mode .word {
+  cursor: default;
+}
+/* Make sure sentences/chunks flow inline so justified text reaches both margins */
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .tokens-container,
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph {
+  text-align: justify;
+  text-justify: inter-word;
+}
+
+/* ---- Apple Books look: quiet running header + centered page count ---- */
+.kindle-header { display: none; }
+
+body.kindle-mode .kindle-header,
+body.kindle-mode .kindle-footer {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text-muted);
+  background: var(--bg-primary);
+  pointer-events: none;
+  z-index: 10;
+}
+body.kindle-mode .kindle-header {
+  top: 0;
+  padding: max(10px, env(safe-area-inset-top, 0px)) 56px 8px;
+}
+body.kindle-mode .kindle-footer {
+  bottom: 0;
+  padding: 8px 56px max(12px, env(safe-area-inset-bottom, 0px));
+  font-variant-numeric: tabular-nums;
+}
+body.kindle-mode .kindle-header span,
+body.kindle-mode .kindle-footer span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.kindle-mode.kindle-ui .kindle-header,
+body.kindle-mode.kindle-ui .kindle-footer { display: none; }
+
+/* Page margins: leave room for header/footer */
+body.kindle-mode .reading-viewport {
+  padding-top: max(52px, calc(env(safe-area-inset-top, 0px) + 40px));
+  padding-bottom: max(64px, calc(env(safe-area-inset-bottom, 0px) + 48px));
+}
+
+/* ---- Body text: New York / system serif, justified, hyphenated ---- */
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .tokens-container {
+  font-family: ui-serif, "New York", "Iowan Old Style", "Charter", Georgia, serif;
+  text-wrap: pretty;
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.45;
+  text-align: justify;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+
+/* Chapter opening: simple large serif title, no ornaments or drop cap */
+body.kindle-mode .chapter-header-banner {
+  margin: 6vh 0 4vh;
+  text-align: left;
+}
+body.kindle-mode .chapter-header-banner h1 {
+  font-family: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+  font-size: 1.9em;
+  font-weight: 700;
+  font-variant: normal;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+body.kindle-mode .chapter-header-banner h1::after { content: none; }
+body.kindle-mode .document-stage:is(.mode-bionic, .mode-karaoke:not(.karaoke-stanza)) .reader-paragraph:first-child::first-letter {
+  float: none;
+  font-size: inherit;
+  line-height: inherit;
+  padding: 0;
+  font-weight: inherit;
+  color: inherit;
+}
+
+/* Scene breaks */
+body.kindle-mode .reader-paragraph.scene-break {
+  text-indent: 0;
+  text-align: center;
+  margin: 1.2em 0;
+  letter-spacing: 0.5em;
+  color: var(--text-muted);
+}

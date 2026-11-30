@@ -2779,11 +2779,95 @@
       showToast(`Saved "${title}" to Library (${bookData.totalWords} words)`);
     });
 
+    // ===== Kindle reading mode =====
+    // Paper-style page with all UI hidden; double-tap / double-click toggles the controls.
+    const kindleBtn = document.getElementById('btn-kindle-mode');
+    const kindleViewport = document.getElementById('reading-viewport');
+
+    const kindleHeaderTitle = document.getElementById('kindle-header-title');
+    const kindleFooterPage = document.getElementById('kindle-footer-page');
+
+    function updateKindleFooter() {
+      if (!document.body.classList.contains('kindle-mode')) return;
+      const vh = Math.max(1, kindleViewport.clientHeight);
+      const total = Math.max(1, Math.ceil(kindleViewport.scrollHeight / vh));
+      const page = Math.max(1, Math.min(total, Math.floor((kindleViewport.scrollTop + vh * 0.5) / vh) + 1));
+      kindleHeaderTitle.textContent = state.parsedChapter?.title || state.book?.title || '';
+      kindleFooterPage.textContent = `Page ${page} of ${total}`;
+    }
+
+    // Mark ornament-only paragraphs (***, * * *, ---) as scene breaks
+    const sceneBreakRe = /^[\s*•·~_#\-–—.]{3,}$/;
+    function markSceneBreaks() {
+      const container = document.getElementById('tokens-container');
+      if (!container) return;
+      container.querySelectorAll('.reader-paragraph').forEach((p) => {
+        const t = p.textContent.trim();
+        if (t && sceneBreakRe.test(t)) {
+          p.classList.add('scene-break');
+        }
+      });
+    }
+
+    function setKindleUI(visible) {
+      document.body.classList.toggle('kindle-ui', visible);
+      if (!visible) {
+        el.settingsDrawer.classList.add('hidden');
+        el.chapterSidebar.classList.add('collapsed');
+      }
+    }
+
+    function setKindleMode(on) {
+      document.body.classList.toggle('kindle-mode', on);
+      setKindleUI(false);
+      if (kindleBtn) {
+        kindleBtn.classList.toggle('active', on);
+        kindleBtn.textContent = on ? 'Disable Kindle reading mode' : 'Enable Kindle reading mode';
+      }
+      try { localStorage.setItem('focusbooks_kindle', on ? '1' : '0'); } catch (_) {}
+      if (on) {
+        showToast('Kindle mode: double-tap to show controls', 3500);
+        updateKindleFooter();
+      }
+    }
+
+    if (kindleBtn) {
+      kindleBtn.addEventListener('click', () => setKindleMode(!document.body.classList.contains('kindle-mode')));
+    }
+    kindleViewport.addEventListener('scroll', updateKindleFooter, { passive: true });
+    new MutationObserver(() => {
+      markSceneBreaks();
+      updateKindleFooter();
+    }).observe(document.getElementById('tokens-container'), { childList: true });
+    window.addEventListener('resize', updateKindleFooter);
+
+    // Own double-tap detection (iOS WebKit does not reliably fire dblclick)
+    let lastTapT = 0, lastTapX = 0, lastTapY = 0;
+    document.addEventListener('pointerup', (e) => {
+      if (!document.body.classList.contains('kindle-mode')) return;
+      if (e.target.closest('.top-bar, .transport-bar, .sidebar, .settings-drawer, .yt-dock-panel, button, a, input, select, textarea')) return;
+      const overlay = document.getElementById('pocket-lock-overlay');
+      if (overlay && !overlay.classList.contains('hidden')) return;
+      const now = performance.now();
+      if (now - lastTapT < 350 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 40) {
+        lastTapT = 0;
+        setKindleUI(!document.body.classList.contains('kindle-ui'));
+      } else {
+        lastTapT = now; lastTapX = e.clientX; lastTapY = e.clientY;
+      }
+    });
+
+    try {
+      if (localStorage.getItem('focusbooks_kindle') === '1') setKindleMode(true);
+    } catch (_) {}
+
     // Global Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
-      if (e.code === 'Space') {
+      if (e.key === 'k' || e.key === 'K') {
+        setKindleMode(!document.body.classList.contains('kindle-mode'));
+      } else if (e.code === 'Space') {
         e.preventDefault();
         togglePlayback();
       } else if (e.key === '1') {
